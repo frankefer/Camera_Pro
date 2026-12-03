@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch: {}
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,3 +23,10 @@ jobs:
         with:
           name: Camera_Pro
           path: Camera_Pro.apk
+      - name: Publicar APK en rama apk
+        run: |
+          mkdir out && cp Camera_Pro.apk out/ && cd out
+          git init -q && git checkout -q -b apk
+          git config user.name ci && git config user.email ci@users.noreply.github.com
+          git add Camera_Pro.apk && git commit -qm "APK ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" apk
