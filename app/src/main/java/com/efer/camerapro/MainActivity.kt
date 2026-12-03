@@ -51,6 +51,7 @@ import java.util.Arrays
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.log2
 import kotlin.math.max
@@ -149,6 +150,10 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         prefs = getSharedPreferences("cp", MODE_PRIVATE)
         loadPrefs()
+        limiter.attackMult = BuildConfig.ATTACK
+        limiter.releaseMult = BuildConfig.RELEASE
+        limiter.holdTicks = BuildConfig.HOLD
+        limiter.maxLead = BuildConfig.LEAD
         cm = getSystemService(CAMERA_SERVICE) as CameraManager
         buildUi()
         setContentView(root)
@@ -334,7 +339,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
 
     private fun buildDevPanel() {
         devList.removeAllViews()
-        devList.addView(label("DEV · ${Build.MODEL}", 15f, Color.rgb(255, 193, 7)))
+        devList.addView(label("DEV · ${BuildConfig.FLAVOR} · ${Build.MODEL}", 15f, Color.rgb(255, 193, 7)))
         if (!manual) devList.addView(label("Este teléfono no da control manual (MANUAL_SENSOR). Se usa compensación de exposición: control limitado.", 12f, Color.rgb(255, 120, 120)))
 
         toggle("Limitador inteligente (baja solo si se quema)", limiterOn) {
@@ -525,7 +530,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         builder?.let { fillStatic(it); applyExposure(true) }
     }
 
-    private fun targetEv(): Double = userEv - (if (limiterOn) limiter.reduction else 0.0)
+    private fun targetEv(): Double = userEv - (if (limiterOn) limiter.applied else 0.0)
 
     /** EV relativo a la base -> (ISO, tiempo). Primero mueve el ISO (la S elegida se respeta), luego la S. */
     private fun computeManual(): Pair<Int, Long> {
@@ -566,7 +571,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
 
     private fun analyze() {
         frameN++
-        if (frameN % 2 != 0 || session == null) return
+        if (frameN % BuildConfig.EVERY != 0 || session == null) return
         val bmp = anaBmp ?: Bitmap.createBitmap(anaW, anaH, Bitmap.Config.ARGB_8888).also { anaBmp = it }
         try { tv.getBitmap(bmp) } catch (_: Exception) { return }
         bmp.getPixels(px, 0, anaW, 0, 0, anaW, anaH)
@@ -585,7 +590,12 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             val floor = log2(isoMin.toDouble() * expMin / (baseIso.toDouble() * baseExp))
             (userEv - floor).coerceIn(0.0, 8.0)
         } else (userEv - compMin * compStep).toDouble().coerceIn(0.0, 8.0)
-        if (limiterOn) limiter.step(dt)
+        if (limiterOn) {
+            limiter.step(dt)
+            val tau = BuildConfig.TAU
+            limiter.applied = if (tau <= 0.0) limiter.reduction
+                else limiter.applied + (limiter.reduction - limiter.applied) * (1 - exp(-dt / tau))
+        } else limiter.applied = 0.0
         applyExposure()
 
         updateHud()
@@ -604,7 +614,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             val e = if (realExp > 0) realExp else lastExp
             sb.append("ISO ").append(iso).append("  ").append(fmtExp(e))
         } else sb.append("AUTO  comp %+.1f".format(lastComp.coerceIn(compMin, compMax) * compStep))
-        sb.append(if (limiterOn) "  LIM -%.1f".format(limiter.reduction) else "  FIJO")
+        sb.append(if (limiterOn) "  LIM -%.1f".format(limiter.applied) else "  FIJO")
         sb.append("  luz ").append(limiter.h * 100 / 255).append('%')
         if (limiter.clip > HighlightLimiter.CLIP_LIMIT) sb.append("  ⚠")
         hud.text = sb.toString()
@@ -613,7 +623,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
     private fun logRow(lg: DataLogger, t: Long) {
         val sb = StringBuilder(256)
         sb.append(t).append(',').append(if (limiterOn) "lim" else "fijo").append(',')
-            .append(String.format(Locale.US, "%.2f,%.3f,", userEv, if (limiterOn) limiter.reduction else 0.0))
+            .append(String.format(Locale.US, "%.2f,%.3f,%.3f,", userEv, if (limiterOn) limiter.applied else 0.0, if (limiterOn) limiter.reduction else 0.0))
             .append(lastIso).append(',').append(lastExp).append(',').append(realIso).append(',').append(realExp).append(',')
             .append(limiter.h).append(',').append(String.format(Locale.US, "%.3f,%.1f,", limiter.clip * 100, limiter.mean))
             .append(limiter.p50).append(',').append(limiter.ceiling).append(',').append(String.format(Locale.US, "%.1f", limiter.speed))
@@ -768,7 +778,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
     }
 
     private fun headerInfo(): String =
-        "# Camera_Pro v1 · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}\n" +
+        "# Camera_Pro v2 (${BuildConfig.FLAVOR}) · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}\n" +
         "# manual=$manual iso=$isoMin-$isoMax exp_ns=$expMin-$expMax focus_min_diopt=$minFocus comp=$compMin..$compMax step=$compStep\n" +
         "# base_iso=$baseIso base_exp_ns=$baseExp video=${videoSize.width}x${videoSize.height} wb_dia=$wbDay focus_diopt=$focusD\n"
 

@@ -18,15 +18,16 @@ jobs:
         with:
           gradle-version: "8.9"
       - run: gradle assembleRelease --no-daemon --stacktrace
-      - run: cp app/build/outputs/apk/release/app-release.apk Camera_Pro.apk
+      - run: |
+          for f in normal rapida suave rapidasuave; do cp app/build/outputs/apk/$f/release/app-$f-release.apk Camera_Pro_$f.apk; done
       - uses: actions/upload-artifact@v4
         with:
           name: Camera_Pro
-          path: Camera_Pro.apk
+          path: Camera_Pro_*.apk
       - name: Publicar APK en rama apk
         run: |
-          mkdir out && cp Camera_Pro.apk out/ && cd out
+          mkdir out && cp Camera_Pro_*.apk out/ && cd out
           git init -q && git checkout -q -b apk
           git config user.name ci && git config user.email ci@users.noreply.github.com
-          git add Camera_Pro.apk && git commit -qm "APK ${GITHUB_SHA::7}"
+          git add *.apk && git commit -qm "APK ${GITHUB_SHA::7}"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" apk

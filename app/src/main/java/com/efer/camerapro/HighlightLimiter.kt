@@ -21,7 +21,12 @@ class HighlightLimiter {
     var ceiling = 235          // tope en valor 0..255
     var speed = 1.0            // multiplicador de ataque/liberación
     var maxReduction = 6.0     // EV máximos que se puede bajar (lo ajusta la Activity según el hardware)
-    var reduction = 0.0        // EV que el limitador está restando ahora
+    var reduction = 0.0        // EV objetivo que el limitador quiere restar
+    var applied = 0.0          // EV realmente aplicado (= reduction, o suavizado hacia ella)
+    var attackMult = 1.0       // perfil de la versión
+    var releaseMult = 1.0
+    var holdTicks = 2
+    var maxLead = 99.0         // cuánto puede adelantarse el objetivo al valor aplicado (evita pasarse al suavizar)
 
     // mediciones del último cuadro
     var h = 0                  // nivel de luces altas (top 0.3%)
@@ -31,7 +36,7 @@ class HighlightLimiter {
 
     private var hold = 0
 
-    fun reset() { reduction = 0.0; hold = 0 }
+    fun reset() { reduction = 0.0; applied = 0.0; hold = 0 }
 
     fun measure(hist: IntArray, total: Int) {
         val k = max(6, (total * 0.003).toInt())
@@ -60,16 +65,18 @@ class HighlightLimiter {
                 h >= 252 -> 0.3 + 0.7 * min(1.0, clip / 0.02)          // saturado: magnitud desconocida
                 h >= ceiling -> (2.2 * log2(h.toDouble() / ceiling)).coerceIn(0.1, 0.6)
                 else -> 0.15
-            } * speed
-            reduction = min(maxReduction, reduction + st)
-            hold = 2
+            } * speed * attackMult
+            if (reduction - applied < maxLead) {
+                reduction = min(maxReduction, reduction + st)
+                hold = holdTicks
+            }
         } else if (reduction > 0) {
             val rel = when {
                 h < ceiling * 0.5 -> 0.6
                 h < ceiling * 0.78 -> 0.3
                 else -> 0.0
             }
-            reduction = max(0.0, reduction - rel * speed * dt)
+            reduction = max(0.0, reduction - rel * speed * releaseMult * dt)
         }
         reduction = reduction.coerceIn(0.0, max(0.0, maxReduction))
     }
