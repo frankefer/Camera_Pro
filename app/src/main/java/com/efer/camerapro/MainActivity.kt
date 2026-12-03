@@ -128,6 +128,17 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
     private lateinit var orientBtn: TextView
     private val limiter = HighlightLimiter()
 
+    /** Perfiles de reacción: attack, release, hold (análisis), tau de suavizado (s), analizar cada N cuadros, adelanto máx (EV). */
+    private class Perfil(val nombre: String, val corto: String, val attack: Double, val release: Double,
+                         val hold: Int, val tau: Double, val every: Int, val lead: Double)
+    private val perfiles = arrayOf(
+        Perfil("Normal", "NORM", 1.0, 1.0, 2, 0.0, 2, 99.0),
+        Perfil("Rápida", "RÁPIDA", 3.0, 2.5, 2, 0.0, 1, 99.0),
+        Perfil("Suave", "SUAVE", 1.0, 1.0, 0, 0.35, 1, 0.6),
+        Perfil("Rápida suave", "R-SUAVE", 2.5, 2.0, 0, 0.12, 1, 1.2),
+    )
+    private var modo = 0
+
     // runtime
     private var lastIso = -1
     private var lastExp = -1L
@@ -157,10 +168,6 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         prefs = getSharedPreferences("cp", MODE_PRIVATE)
         loadPrefs()
-        limiter.attackMult = BuildConfig.ATTACK
-        limiter.releaseMult = BuildConfig.RELEASE
-        limiter.holdTicks = BuildConfig.HOLD
-        limiter.maxLead = BuildConfig.LEAD
         cm = getSystemService(CAMERA_SERVICE) as CameraManager
         applyOrientation()
         buildUi()
@@ -268,24 +275,56 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
 
     private fun loadPrefs() {
         videoMode = prefs.getBoolean("video", true)
-        baseIso = prefs.getInt("iso", 100)
-        baseExp = prefs.getLong("exp", FRAME_NS)
-        userEv = prefs.getFloat("ev", 0f)
-        limiterOn = prefs.getBoolean("lim", true)
-        limiter.ceiling = prefs.getInt("ceil", 235)
-        limiter.speed = prefs.getFloat("speed", 1f).toDouble()
-        focusD = prefs.getFloat("focus", 0f)
-        wbDay = prefs.getBoolean("wb", true)
         showHist = prefs.getBoolean("hist", false)
         logOn = prefs.getBoolean("log", true)
         orient = prefs.getInt("orient", 0)
+        modo = prefs.getInt("modo", 0).coerceIn(0, perfiles.size - 1)
+        loadModo(modo)
+    }
+
+    /** Cada modo tiene su propia configuración guardada con prefijo m<n>_. */
+    private fun loadModo(m: Int) {
+        val k = "m${m}_"
+        baseIso = prefs.getInt(k + "iso", 100)
+        baseExp = prefs.getLong(k + "exp", FRAME_NS)
+        userEv = prefs.getFloat(k + "ev", 0f)
+        limiterOn = prefs.getBoolean(k + "lim", true)
+        limiter.ceiling = prefs.getInt(k + "ceil", 235)
+        limiter.speed = prefs.getFloat(k + "speed", 1f).toDouble()
+        focusD = prefs.getFloat(k + "focus", 0f)
+        wbDay = prefs.getBoolean(k + "wb", true)
+        val p = perfiles[m]
+        limiter.attackMult = p.attack; limiter.releaseMult = p.release
+        limiter.holdTicks = p.hold; limiter.maxLead = p.lead
+        limiter.reset()
     }
 
     private fun savePrefs() {
-        prefs.edit().putBoolean("video", videoMode).putInt("iso", baseIso).putLong("exp", baseExp)
-            .putFloat("ev", userEv).putBoolean("lim", limiterOn).putInt("ceil", limiter.ceiling)
-            .putFloat("speed", limiter.speed.toFloat()).putFloat("focus", focusD).putBoolean("wb", wbDay)
-            .putBoolean("hist", showHist).putBoolean("log", logOn).putInt("orient", orient).apply()
+        val k = "m${modo}_"
+        prefs.edit().putBoolean("video", videoMode).putBoolean("hist", showHist).putBoolean("log", logOn)
+            .putInt("orient", orient).putInt("modo", modo)
+            .putInt(k + "iso", baseIso).putLong(k + "exp", baseExp).putFloat(k + "ev", userEv)
+            .putBoolean(k + "lim", limiterOn).putInt(k + "ceil", limiter.ceiling)
+            .putFloat(k + "speed", limiter.speed.toFloat()).putFloat(k + "focus", focusD).putBoolean(k + "wb", wbDay)
+            .apply()
+    }
+
+    private fun clampToCaps() {
+        baseIso = baseIso.coerceIn(isoMin, isoMax)
+        baseExp = baseExp.coerceIn(expMin, expMax)
+        focusD = focusD.coerceIn(0f, max(0f, minFocus))
+    }
+
+    private fun selectModo(m: Int) {
+        if (m == modo) return
+        savePrefs()
+        modo = m
+        loadModo(m)
+        if (device != null) clampToCaps()
+        evSlider.value = userEv; evSlider.invalidate()
+        savePrefs()
+        buildDevPanel()
+        refreshStatic()
     }
 
     // ---------------------------------------------------------------- UI
@@ -406,7 +445,26 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
 
     private fun buildDevPanel() {
         devList.removeAllViews()
-        devList.addView(label("DEV · ${BuildConfig.FLAVOR} · ${Build.MODEL}", 15f, Color.rgb(255, 193, 7)))
+        devList.addView(label("DEV · ${Build.MODEL}", 15f, Color.rgb(255, 193, 7)))
+        // selector de modos (2x2)
+        for (row in 0 until 2) {
+            val ll = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (c in 0 until 2) {
+                val i = row * 2 + c
+                val sel = i == modo
+                val b = TextView(this).apply {
+                    text = perfiles[i].nombre; textSize = 13f; gravity = Gravity.CENTER
+                    typeface = if (sel) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    setTextColor(if (sel) Color.BLACK else Color.WHITE)
+                    setBackgroundColor(if (sel) Color.rgb(255, 193, 7) else 0x33FFFFFF)
+                    setPadding(0, dp(9), 0, dp(9))
+                    setOnClickListener { selectModo(i) }
+                }
+                ll.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+            }
+            devList.addView(ll, LinearLayout.LayoutParams(-1, -2).apply { if (row == 0) topMargin = dp(8) })
+        }
+        devList.addView(label("Ajustes de este modo:", 12f, Color.LTGRAY), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         if (!manual) devList.addView(label("Este teléfono no da control manual (MANUAL_SENSOR). Se usa compensación de exposición: control limitado.", 12f, Color.rgb(255, 120, 120)))
 
         toggle("Limitador inteligente (baja solo si se quema)", limiterOn) {
@@ -431,7 +489,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         toggle("Guardar datos al grabar (CSV)", logOn) { logOn = it }
 
         val reset = Button(this).apply {
-            text = "Restablecer"
+            text = "Restablecer este modo"
             setOnClickListener {
                 baseIso = max(isoMin, 100).coerceAtMost(isoMax); baseExp = expMax; userEv = 0f; evSlider.set(0f)
                 limiter.ceiling = 235; limiter.speed = 1.0; limiter.reset(); focusD = 0f; limiterOn = true
@@ -505,9 +563,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             previewSize = prev?.firstOrNull { it == videoSize } ?: pick169(prev) ?: videoSize
             jpegSize = map.getOutputSizes(ImageFormat.JPEG)?.maxByOrNull { it.width.toLong() * it.height } ?: jpegSize
         }
-        baseIso = baseIso.coerceIn(isoMin, isoMax)
-        baseExp = baseExp.coerceIn(expMin, expMax)
-        focusD = focusD.coerceIn(0f, max(0f, minFocus))
+        clampToCaps()
     }
 
     private fun pick169(sizes: Array<Size>?): Size? {
@@ -638,7 +694,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
 
     private fun analyze() {
         frameN++
-        if (frameN % BuildConfig.EVERY != 0 || session == null) return
+        if (frameN % perfiles[modo].every != 0 || session == null) return
         val bmp = anaBmp ?: Bitmap.createBitmap(anaW, anaH, Bitmap.Config.ARGB_8888).also { anaBmp = it }
         try { tv.getBitmap(bmp) } catch (_: Exception) { return }
         bmp.getPixels(px, 0, anaW, 0, 0, anaW, anaH)
@@ -659,7 +715,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         } else (userEv - compMin * compStep).toDouble().coerceIn(0.0, 8.0)
         if (limiterOn) {
             limiter.step(dt)
-            val tau = BuildConfig.TAU
+            val tau = perfiles[modo].tau
             limiter.applied = if (tau <= 0.0) limiter.reduction
                 else limiter.applied + (limiter.reduction - limiter.applied) * (1 - exp(-dt / tau))
         } else limiter.applied = 0.0
@@ -675,7 +731,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
     }
 
     private fun updateHud() {
-        val sb = StringBuilder()
+        val sb = StringBuilder(perfiles[modo].corto).append("  ")
         if (manual) {
             val iso = if (realIso > 0) realIso else lastIso
             val e = if (realExp > 0) realExp else lastExp
@@ -689,7 +745,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
 
     private fun logRow(lg: DataLogger, t: Long) {
         val sb = StringBuilder(256)
-        sb.append(t).append(',').append(if (limiterOn) "lim" else "fijo").append(',')
+        sb.append(t).append(',').append(perfiles[modo].corto).append(if (limiterOn) "-lim" else "-fijo").append(',')
             .append(String.format(Locale.US, "%.2f,%.3f,%.3f,", userEv, if (limiterOn) limiter.applied else 0.0, if (limiterOn) limiter.reduction else 0.0))
             .append(lastIso).append(',').append(lastExp).append(',').append(realIso).append(',').append(realExp).append(',')
             .append(limiter.h).append(',').append(String.format(Locale.US, "%.3f,%.1f,", limiter.clip * 100, limiter.mean))
@@ -847,7 +903,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
     }
 
     private fun headerInfo(): String =
-        "# Camera_Pro v2 (${BuildConfig.FLAVOR}) · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}\n" +
+        "# Camera_Pro v3 (modo ${perfiles[modo].nombre}) · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}\n" +
         "# manual=$manual iso=$isoMin-$isoMax exp_ns=$expMin-$expMax focus_min_diopt=$minFocus comp=$compMin..$compMax step=$compStep\n" +
         "# base_iso=$baseIso base_exp_ns=$baseExp video=${videoSize.width}x${videoSize.height} wb_dia=$wbDay focus_diopt=$focusD\n"
 
