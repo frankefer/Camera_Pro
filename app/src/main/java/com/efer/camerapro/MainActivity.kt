@@ -4,7 +4,10 @@ import android.Manifest
 import android.app.Activity
 import android.content.ContentValues
 import android.content.SharedPreferences
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.ImageFormat
@@ -119,6 +122,10 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
     private var wbDay = true
     private var showHist = false
     private var logOn = true
+    private var orient = 0   // 0 horizontal, 1 vertical, 2 auto (ignora bloqueo), 3 sistema
+    private var lastRotation = -1
+    private lateinit var col: LinearLayout
+    private lateinit var orientBtn: TextView
     private val limiter = HighlightLimiter()
 
     // runtime
@@ -155,8 +162,61 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         limiter.holdTicks = BuildConfig.HOLD
         limiter.maxLead = BuildConfig.LEAD
         cm = getSystemService(CAMERA_SERVICE) as CameraManager
+        applyOrientation()
         buildUi()
         setContentView(root)
+        (getSystemService(DISPLAY_SERVICE) as DisplayManager).registerDisplayListener(object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(id: Int) {}
+            override fun onDisplayRemoved(id: Int) {}
+            override fun onDisplayChanged(id: Int) { onRotationMaybeChanged() }
+        }, main)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        layoutControls(); root.requestLayout()
+        main.post { onRotationMaybeChanged(true) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun onRotationMaybeChanged(force: Boolean = false) {
+        val r = windowManager.defaultDisplay.rotation
+        if (force || r != lastRotation) { lastRotation = r; configureTransform() }
+    }
+
+    private val orientNames = arrayOf("HORIZ", "VERT", "AUTO", "SIST")
+
+    private fun applyOrientation() {
+        if (recording) return
+        requestedOrientation = when (orient) {
+            1 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            2 -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            3 -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+    }
+
+    private fun isPortrait() = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+
+    /** Coloca la columna de botones y la barra EV según la orientación. */
+    private fun layoutControls() {
+        if (!::col.isInitialized) return
+        val p = isPortrait()
+        col.orientation = if (p) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        col.gravity = Gravity.CENTER
+        for (i in 0 until col.childCount) {
+            val v = col.getChildAt(i)
+            val lp = v.layoutParams as LinearLayout.LayoutParams
+            lp.setMargins(0, 0, 0, 0)
+            if (v !== recBtn) { if (p) lp.setMargins(dp(10), 0, dp(10), 0) else lp.setMargins(0, dp(12), 0, dp(12)) }
+            v.layoutParams = lp
+        }
+        col.layoutParams = if (p) FrameLayout.LayoutParams(-1, dp(100), Gravity.BOTTOM).apply { bottomMargin = dp(16) }
+            else FrameLayout.LayoutParams(dp(100), -2, Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(8) }
+        evSlider.layoutParams = if (p) FrameLayout.LayoutParams(dp(56), -1, Gravity.END).apply { setMargins(0, dp(60), dp(8), dp(140)) }
+            else FrameLayout.LayoutParams(dp(56), -1, Gravity.END).apply { setMargins(0, dp(30), dp(112), dp(30)) }
+        devPanel.layoutParams = if (p) FrameLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.55).toInt(), Gravity.TOP)
+            else FrameLayout.LayoutParams(dp(320), -1, Gravity.START)
     }
 
     override fun onResume() {
@@ -218,13 +278,14 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         wbDay = prefs.getBoolean("wb", true)
         showHist = prefs.getBoolean("hist", false)
         logOn = prefs.getBoolean("log", true)
+        orient = prefs.getInt("orient", 0)
     }
 
     private fun savePrefs() {
         prefs.edit().putBoolean("video", videoMode).putInt("iso", baseIso).putLong("exp", baseExp)
             .putFloat("ev", userEv).putBoolean("lim", limiterOn).putInt("ceil", limiter.ceiling)
             .putFloat("speed", limiter.speed.toFloat()).putFloat("focus", focusD).putBoolean("wb", wbDay)
-            .putBoolean("hist", showHist).putBoolean("log", logOn).apply()
+            .putBoolean("hist", showHist).putBoolean("log", logOn).putInt("orient", orient).apply()
     }
 
     // ---------------------------------------------------------------- UI
@@ -240,8 +301,9 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         root.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
             val W = r - l; val H = b - t
             if (W > 0 && H > 0) {
-                var w = W; var h = W * 9 / 16
-                if (h > H) { h = H; w = H * 16 / 9 }
+                val (aw, ah) = if (H > W) Pair(9, 16) else Pair(16, 9)
+                var w = W; var h = W * ah / aw
+                if (h > H) { h = H; w = H * aw / ah }
                 val lp = tv.layoutParams as FrameLayout.LayoutParams
                 if (lp.width != w || lp.height != h) {
                     root.post { lp.width = w; lp.height = h; tv.layoutParams = lp }
@@ -264,13 +326,17 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         histView = HistView(this).apply { visibility = if (showHist) View.VISIBLE else View.GONE }
         root.addView(histView, FrameLayout.LayoutParams(dp(170), dp(70), Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(14), 0, 0, dp(14)) })
 
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        orientBtn = pill(orientNames[orient]) {
+            if (!recording) { orient = (orient + 1) % 4; orientBtn.text = orientNames[orient]; applyOrientation(); savePrefs() }
+        }
         modeBtn = pill(if (videoMode) "VIDEO" else "FOTO") { toggleMode() }
         recBtn = RecordButton(this).apply { video = videoMode; setOnClickListener { shutter() } }
         val devBtn = pill("DEV") { devPanel.visibility = if (devPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
         col.addView(modeBtn, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(22) })
         col.addView(recBtn, LinearLayout.LayoutParams(dp(76), dp(76)))
         col.addView(devBtn, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(22) })
+        col.addView(orientBtn, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(14) })
         root.addView(col, FrameLayout.LayoutParams(dp(100), -2, Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(8) })
 
         evSlider = VSlider(this).apply {
@@ -282,6 +348,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         devList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(20)) }
         devPanel = ScrollView(this).apply { setBackgroundColor(0xE0101010.toInt()); visibility = View.GONE; addView(devList) }
         root.addView(devPanel, FrameLayout.LayoutParams(dp(320), -1, Gravity.START))
+        layoutControls()
     }
 
     private fun pill(text: String, onClick: () -> Unit) = TextView(this).apply {
@@ -730,10 +797,11 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             createSession(listOf(ps, rs), CameraDevice.TEMPLATE_RECORD, listOf(ps, rs), {
                 try {
                     r.start()
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
                     recording = true
                     recStartT = SystemClock.elapsedRealtime()
                     logger = if (logOn) DataLogger(this, name, headerInfo()) else null
-                    recBtn.recording = true; modeBtn.alpha = 0.3f
+                    recBtn.recording = true; modeBtn.alpha = 0.3f; orientBtn.alpha = 0.3f
                     recTime.text = "● 00:00"; recTime.visibility = View.VISIBLE
                 } catch (e: Exception) {
                     toast("No se pudo iniciar: ${e.message}")
@@ -755,7 +823,8 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         try { recorder?.stop() } catch (_: RuntimeException) {}
         cleanupRecorder(false)
         logger?.close(); logger = null
-        recBtn.recording = false; modeBtn.alpha = 1f; recTime.visibility = View.GONE
+        recBtn.recording = false; modeBtn.alpha = 1f; orientBtn.alpha = 1f; recTime.visibility = View.GONE
+        applyOrientation()
         toast("Video guardado en DCIM/Camera_Pro")
         if (restart) startSession()
     }
