@@ -759,7 +759,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             val tau = if (!limiter.adaptive) perfiles[modo].tau
                 else if (limiter.brusco) min(perfiles[modo].tau, 0.06) else max(perfiles[modo].tau, 0.8)
             val net = limiter.reduction - limiter.boost
-            limiter.applied = if (tau <= 0.0 || (limiter.turbo && !frameRel.isNaN() && net > limiter.applied)) net
+            limiter.applied = if (tau <= 0.0) net
                 else limiter.applied + (net - limiter.applied) * (1 - exp(-dt / tau))
         } else limiter.applied = 0.0
         applyExposure()
