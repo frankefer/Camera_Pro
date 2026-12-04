@@ -23,7 +23,7 @@ class DataLogger(private val ctx: Context, baseName: String, headerInfo: String)
             uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
             uri?.let { w = ctx.contentResolver.openOutputStream(it)?.bufferedWriter() }
             w?.write(headerInfo)
-            val sb = StringBuilder("t_ms,modo,ev_user,reduccion,red_obj,iso_req,exp_req_ns,iso_real,exp_real_ns,luces_H,clip_pct,media,p50,tope,velocidad,boost")
+            val sb = StringBuilder("t_ms,modo,ev_user,reduccion,red_obj,iso_req,exp_req_ns,iso_real,exp_real_ns,luces_H,clip_pct,media,p50,tope,velocidad,boost,brusco")
             for (i in 0 until 32) sb.append(",h").append(i)
             w?.write(sb.toString()); w?.newLine()
         } catch (_: Exception) { w = null }

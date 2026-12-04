@@ -1,5 +1,7 @@
 package com.efer.camerapro
 
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.log2
 import kotlin.math.max
 import kotlin.math.min
@@ -29,7 +31,15 @@ class HighlightLimiter {
     var boostOn = false        // subir exposición cuando la escena está oscura
     var boost = 0.0            // EV que se está subiendo por oscuridad
     var maxBoost = 0.0         // tope de subida (lo calcula la Activity: hasta ISO máx y S máx)
-    var maxLead = 99.0         // cuánto puede adelantarse el objetivo al valor aplicado (evita pasarse al suavizar)
+    var maxLead = 99.0
+
+    // Adaptativo: casi quieto si la escena cambia lento, brusco solo ante un cambio brusco
+    var adaptive = true
+    var brusco = false         // true durante ~1 s tras detectar un cambio brusco
+    var gain = 1.0             // multiplicador de todas las velocidades
+    private var fastT = 0.0
+    private var slowH = Double.NaN
+    private var slowM = Double.NaN         // cuánto puede adelantarse el objetivo al valor aplicado (evita pasarse al suavizar)
 
     // mediciones del último cuadro
     var h = 0                  // nivel de luces altas (top 0.3%)
@@ -39,7 +49,7 @@ class HighlightLimiter {
 
     private var hold = 0
 
-    fun reset() { reduction = 0.0; applied = 0.0; boost = 0.0; hold = 0 }
+    fun reset() { reduction = 0.0; applied = 0.0; boost = 0.0; hold = 0; fastT = 0.0; slowH = Double.NaN; slowM = Double.NaN }
 
     fun measure(hist: IntArray, total: Int) {
         val k = max(6, (total * 0.003).toInt())
@@ -60,6 +70,24 @@ class HighlightLimiter {
         mean = s.toDouble() / total
     }
 
+    /**
+     * Detecta cambios bruscos de la ESCENA (no de nuestra exposición): pasa h y la media a luz lineal
+     * y descuenta los EV aplicados. Si la escena se aleja >1 EV de su promedio de ~1.5 s -> modo brusco 1 s.
+     */
+    fun detect(evNow: Double, dt: Double) {
+        if (!adaptive) { gain = 1.0; brusco = false; return }
+        val sh = 2.2 * log2((h + 4) / 259.0) - evNow
+        val sm = 2.2 * log2((mean + 2) / 257.0) - evNow
+        if (slowH.isNaN()) { slowH = sh; slowM = sm }
+        val d = max(abs(sh - slowH), abs(sm - slowM))
+        if (d > 1.0 || clip > 0.02) fastT = 1.0
+        val a = 1 - exp(-dt / 1.5)
+        slowH += (sh - slowH) * a; slowM += (sm - slowM) * a
+        fastT = max(0.0, fastT - dt)
+        brusco = fastT > 0
+        gain = if (brusco) 1.5 else 0.25
+    }
+
     fun step(dt: Double) {
         if (hold > 0) { hold--; return }          // esperar a que el cambio anterior llegue a la imagen
         val over = h >= ceiling || clip > CLIP_LIMIT
@@ -68,7 +96,7 @@ class HighlightLimiter {
                 h >= 252 -> 0.3 + 0.7 * min(1.0, clip / 0.02)          // saturado: magnitud desconocida
                 h >= ceiling -> (2.2 * log2(h.toDouble() / ceiling)).coerceIn(0.1, 0.6)
                 else -> 0.15
-            } * speed * attackMult
+            } * speed * attackMult * gain
             if (boost > 0.0) {
                 // primero se deshace la subida por oscuridad
                 boost = max(0.0, boost - max(0.6 * speed * attackMult, st))
@@ -83,11 +111,11 @@ class HighlightLimiter {
                 h < ceiling * 0.78 -> 0.3
                 else -> 0.0
             }
-            reduction = max(0.0, reduction - rel * speed * releaseMult * dt)
+            reduction = max(0.0, reduction - rel * speed * releaseMult * gain * dt)
         }
         if (!over && boostOn && reduction <= 0.01) {
-            if (mean < 35 && h < ceiling * 0.85) boost = min(maxBoost, boost + 1.0 * speed * dt)
-            else if (mean > 80) boost = max(0.0, boost - 1.5 * speed * dt)
+            if (mean < 35 && h < ceiling * 0.85) boost = min(maxBoost, boost + 1.0 * speed * gain * dt)
+            else if (mean > 80) boost = max(0.0, boost - 1.5 * speed * gain * dt)
         }
         if (!boostOn) boost = 0.0
         boost = boost.coerceIn(0.0, max(0.0, maxBoost))
