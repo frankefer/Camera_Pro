@@ -295,6 +295,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         wbDay = prefs.getBoolean(k + "wb", true)
         limiter.boostOn = prefs.getBoolean(k + "boost", false)
         limiter.adaptive = prefs.getBoolean(k + "adapt", true)
+        limiter.fuerza = prefs.getFloat(k + "fuerza", 1f).toDouble()
         val p = perfiles[m]
         limiter.attackMult = p.attack; limiter.releaseMult = p.release
         limiter.holdTicks = p.hold; limiter.maxLead = p.lead
@@ -307,7 +308,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             .putInt("orient", orient).putInt("modo", modo)
             .putInt(k + "iso", baseIso).putLong(k + "exp", baseExp).putFloat(k + "ev", userEv)
             .putBoolean(k + "lim", limiterOn).putInt(k + "ceil", limiter.ceiling)
-            .putFloat(k + "speed", limiter.speed.toFloat()).putFloat(k + "focus", focusD).putBoolean(k + "wb", wbDay).putBoolean(k + "boost", limiter.boostOn).putBoolean(k + "adapt", limiter.adaptive)
+            .putFloat(k + "speed", limiter.speed.toFloat()).putFloat(k + "focus", focusD).putBoolean(k + "wb", wbDay).putBoolean(k + "boost", limiter.boostOn).putBoolean(k + "adapt", limiter.adaptive).putFloat(k + "fuerza", limiter.fuerza.toFloat())
             .apply()
     }
 
@@ -469,6 +470,9 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         devList.addView(label("Ajustes de este modo:", 12f, Color.LTGRAY), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         if (!manual) devList.addView(label("Este teléfono no da control manual (MANUAL_SENSOR). Se usa compensación de exposición: control limitado.", 12f, Color.rgb(255, 120, 120)))
 
+        slider("FUERZA del limitador (anti-quemado)", 14, ((limiter.fuerza - 0.2) / 0.2).roundToInt(), { "%.1fx".format(0.2 + it * 0.2) }) {
+            limiter.fuerza = 0.2 + it * 0.2; savePrefs()
+        }
         toggle("Limitador inteligente (baja solo si se quema)", limiterOn) {
             limiterOn = it; if (!it) limiter.reset(); applyExposure(true)
         }

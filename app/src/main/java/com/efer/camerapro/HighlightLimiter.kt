@@ -21,7 +21,8 @@ import kotlin.math.min
  */
 class HighlightLimiter {
     var ceiling = 235          // tope en valor 0..255
-    var speed = 1.0            // multiplicador de ataque/liberación
+    var speed = 1.0
+    var fuerza = 1.0           // 0.2..3: cuánto baja en cada paso y qué tan poca zona quemada basta para actuar            // multiplicador de ataque/liberación
     var maxReduction = 6.0     // EV máximos que se puede bajar (lo ajusta la Activity según el hardware)
     var reduction = 0.0        // EV objetivo que el limitador quiere restar
     var applied = 0.0          // EV realmente aplicado (= reduction, o suavizado hacia ella)
@@ -90,13 +91,13 @@ class HighlightLimiter {
 
     fun step(dt: Double) {
         if (hold > 0) { hold--; return }          // esperar a que el cambio anterior llegue a la imagen
-        val over = h >= ceiling || clip > CLIP_LIMIT
+        val over = h >= ceiling || clip > CLIP_LIMIT / fuerza
         if (over) {
             val st = when {
                 h >= 252 -> 0.3 + 0.7 * min(1.0, clip / 0.02)          // saturado: magnitud desconocida
                 h >= ceiling -> (2.2 * log2(h.toDouble() / ceiling)).coerceIn(0.1, 0.6)
                 else -> 0.15
-            } * speed * attackMult * gain
+            } * speed * attackMult * gain * fuerza
             if (boost > 0.0) {
                 // primero se deshace la subida por oscuridad
                 boost = max(0.0, boost - max(0.6 * speed * attackMult, st))
