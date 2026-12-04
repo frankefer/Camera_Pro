@@ -293,6 +293,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         limiter.speed = prefs.getFloat(k + "speed", 1f).toDouble()
         focusD = prefs.getFloat(k + "focus", 0f)
         wbDay = prefs.getBoolean(k + "wb", true)
+        limiter.boostOn = prefs.getBoolean(k + "boost", false)
         val p = perfiles[m]
         limiter.attackMult = p.attack; limiter.releaseMult = p.release
         limiter.holdTicks = p.hold; limiter.maxLead = p.lead
@@ -305,7 +306,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             .putInt("orient", orient).putInt("modo", modo)
             .putInt(k + "iso", baseIso).putLong(k + "exp", baseExp).putFloat(k + "ev", userEv)
             .putBoolean(k + "lim", limiterOn).putInt(k + "ceil", limiter.ceiling)
-            .putFloat(k + "speed", limiter.speed.toFloat()).putFloat(k + "focus", focusD).putBoolean(k + "wb", wbDay)
+            .putFloat(k + "speed", limiter.speed.toFloat()).putFloat(k + "focus", focusD).putBoolean(k + "wb", wbDay).putBoolean(k + "boost", limiter.boostOn)
             .apply()
     }
 
@@ -483,6 +484,9 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             }) { focusD = it / 1000f * minFocus; refreshStatic() }
         } else {
             devList.addView(label("Enfoque manual no disponible: autoenfoque.", 12f, Color.LTGRAY))
+        }
+        toggle("Subir en oscuridad (hasta ISO y S máximos)", limiter.boostOn) {
+            limiter.boostOn = it; if (!it) limiter.boost = 0.0; savePrefs()
         }
         if (hasDaylight) toggle("Balance de blancos fijo: Día", wbDay) { wbDay = it; refreshStatic() }
         toggle("Histograma", showHist) { showHist = it; histView.visibility = if (it) View.VISIBLE else View.GONE }
@@ -714,10 +718,14 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             (userEv - floor).coerceIn(0.0, 8.0)
         } else (userEv - compMin * compStep).toDouble().coerceIn(0.0, 8.0)
         if (limiterOn) {
+            limiter.maxBoost = if (manual) {
+                (log2(isoMax.toDouble() * expMax / (baseIso.toDouble() * baseExp)) - userEv).coerceIn(0.0, 10.0)
+            } else (compMax * compStep - userEv).toDouble().coerceIn(0.0, 10.0)
             limiter.step(dt)
             val tau = perfiles[modo].tau
-            limiter.applied = if (tau <= 0.0) limiter.reduction
-                else limiter.applied + (limiter.reduction - limiter.applied) * (1 - exp(-dt / tau))
+            val net = limiter.reduction - limiter.boost
+            limiter.applied = if (tau <= 0.0) net
+                else limiter.applied + (net - limiter.applied) * (1 - exp(-dt / tau))
         } else limiter.applied = 0.0
         applyExposure()
 
@@ -737,7 +745,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             val e = if (realExp > 0) realExp else lastExp
             sb.append("ISO ").append(iso).append("  ").append(fmtExp(e))
         } else sb.append("AUTO  comp %+.1f".format(lastComp.coerceIn(compMin, compMax) * compStep))
-        sb.append(if (limiterOn) "  LIM -%.1f".format(limiter.applied) else "  FIJO")
+        sb.append(if (!limiterOn) "  FIJO" else if (limiter.applied < -0.05) "  OSC +%.1f".format(-limiter.applied) else "  LIM -%.1f".format(max(0.0, limiter.applied)))
         sb.append("  luz ").append(limiter.h * 100 / 255).append('%')
         if (limiter.clip > HighlightLimiter.CLIP_LIMIT) sb.append("  ⚠")
         hud.text = sb.toString()
@@ -749,7 +757,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             .append(String.format(Locale.US, "%.2f,%.3f,%.3f,", userEv, if (limiterOn) limiter.applied else 0.0, if (limiterOn) limiter.reduction else 0.0))
             .append(lastIso).append(',').append(lastExp).append(',').append(realIso).append(',').append(realExp).append(',')
             .append(limiter.h).append(',').append(String.format(Locale.US, "%.3f,%.1f,", limiter.clip * 100, limiter.mean))
-            .append(limiter.p50).append(',').append(limiter.ceiling).append(',').append(String.format(Locale.US, "%.1f", limiter.speed))
+            .append(limiter.p50).append(',').append(limiter.ceiling).append(',').append(String.format(Locale.US, "%.1f,%.3f", limiter.speed, limiter.boost))
         for (i in 0 until 32) {
             var s = 0
             for (j in 0 until 8) s += hist[i * 8 + j]

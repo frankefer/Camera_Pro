@@ -26,6 +26,9 @@ class HighlightLimiter {
     var attackMult = 1.0       // perfil de la versión
     var releaseMult = 1.0
     var holdTicks = 2
+    var boostOn = false        // subir exposición cuando la escena está oscura
+    var boost = 0.0            // EV que se está subiendo por oscuridad
+    var maxBoost = 0.0         // tope de subida (lo calcula la Activity: hasta ISO máx y S máx)
     var maxLead = 99.0         // cuánto puede adelantarse el objetivo al valor aplicado (evita pasarse al suavizar)
 
     // mediciones del último cuadro
@@ -36,7 +39,7 @@ class HighlightLimiter {
 
     private var hold = 0
 
-    fun reset() { reduction = 0.0; applied = 0.0; hold = 0 }
+    fun reset() { reduction = 0.0; applied = 0.0; boost = 0.0; hold = 0 }
 
     fun measure(hist: IntArray, total: Int) {
         val k = max(6, (total * 0.003).toInt())
@@ -66,7 +69,11 @@ class HighlightLimiter {
                 h >= ceiling -> (2.2 * log2(h.toDouble() / ceiling)).coerceIn(0.1, 0.6)
                 else -> 0.15
             } * speed * attackMult
-            if (reduction - applied < maxLead) {
+            if (boost > 0.0) {
+                // primero se deshace la subida por oscuridad
+                boost = max(0.0, boost - max(0.6 * speed * attackMult, st))
+                hold = holdTicks
+            } else if ((reduction - boost) - applied < maxLead) {
                 reduction = min(maxReduction, reduction + st)
                 hold = holdTicks
             }
@@ -78,6 +85,12 @@ class HighlightLimiter {
             }
             reduction = max(0.0, reduction - rel * speed * releaseMult * dt)
         }
+        if (!over && boostOn && reduction <= 0.01) {
+            if (mean < 35 && h < ceiling * 0.85) boost = min(maxBoost, boost + 1.0 * speed * dt)
+            else if (mean > 80) boost = max(0.0, boost - 1.5 * speed * dt)
+        }
+        if (!boostOn) boost = 0.0
+        boost = boost.coerceIn(0.0, max(0.0, maxBoost))
         reduction = reduction.coerceIn(0.0, max(0.0, maxReduction))
     }
 
