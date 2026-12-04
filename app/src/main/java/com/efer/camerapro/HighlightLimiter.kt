@@ -24,6 +24,7 @@ class HighlightLimiter {
     var speed = 1.0
     var precise = true         // corrige lo necesario medido, sin bajar de más y luego subir
     var precHold = 2
+    var turbo = false          // usa la exposición REAL de cada cuadro: rápido y preciso, sin esperar
     var fuerza = 1.0           // 0.2..3: cuánto baja en cada paso y qué tan poca zona quemada basta para actuar            // multiplicador de ataque/liberación
     var maxReduction = 6.0     // EV máximos que se puede bajar (lo ajusta la Activity según el hardware)
     var reduction = 0.0        // EV objetivo que el limitador quiere restar
@@ -91,10 +92,21 @@ class HighlightLimiter {
         gain = if (brusco) 1.5 else 0.25
     }
 
-    fun step(dt: Double) {
-        if (hold > 0) { hold--; return }          // esperar a que el cambio anterior llegue a la imagen
+    fun step(dt: Double, frameRel: Double = Double.NaN, userEv: Double = 0.0) {
+        if (hold > 0 && !(turbo && !frameRel.isNaN())) { hold--; return }          // esperar a que el cambio anterior llegue a la imagen
         val over = h >= ceiling || clip > CLIP_LIMIT / fuerza
-        if (over && precise) {
+        if (over && turbo && !frameRel.isNaN()) {
+            // frameRel = EV con que se capturó ESTE cuadro (relativo a la base). Objetivo absoluto, sin pasos acumulados.
+            val need = if (h < 252) (2.2 * log2(h.toDouble() / (ceiling * 0.92))).coerceIn(0.05, 3.0)
+                       else (0.6 + 1.4 * min(1.0, clip * fuerza / 0.05))
+            val desiredNet = userEv - (frameRel - need)
+            var rest = desiredNet - (reduction - boost)
+            if (rest > 0.0) {
+                if (boost > 0.0) { val b = min(boost, rest); boost -= b; rest -= b }
+                if (rest > 0.0) reduction = min(maxReduction, reduction + rest)
+            }
+            hold = 0
+        } else if (over && precise) {
             // cuánto hay que bajar exactamente para que las luces queden un poco bajo el tope
             val need = if (h < 252) (2.2 * log2(h.toDouble() / (ceiling * 0.92))).coerceIn(0.05, 2.0)
                        else (0.4 + 1.2 * min(1.0, clip * fuerza / 0.05)).coerceAtMost(1.6) // saturado: estimar y volver a medir

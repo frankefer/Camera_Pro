@@ -145,6 +145,9 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
     private var lastComp = Int.MIN_VALUE
     private var realIso = 0
     private var realExp = 0L
+    private val tsBuf = LongArray(32)
+    private val evBuf = DoubleArray(32)
+    private var tsIdx = 0
     private var frameN = 0
     private var lastAnaT = 0L
     private val anaW = 320
@@ -297,6 +300,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         limiter.adaptive = prefs.getBoolean(k + "adapt", true)
         limiter.fuerza = prefs.getFloat(k + "fuerza", 1f).toDouble()
         limiter.precise = prefs.getBoolean(k + "prec", true)
+        limiter.turbo = prefs.getBoolean(k + "turbo", false)
         limiter.precHold = if (perfiles[m].every == 1) 4 else 2
         val p = perfiles[m]
         limiter.attackMult = p.attack; limiter.releaseMult = p.release
@@ -310,7 +314,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             .putInt("orient", orient).putInt("modo", modo)
             .putInt(k + "iso", baseIso).putLong(k + "exp", baseExp).putFloat(k + "ev", userEv)
             .putBoolean(k + "lim", limiterOn).putInt(k + "ceil", limiter.ceiling)
-            .putFloat(k + "speed", limiter.speed.toFloat()).putFloat(k + "focus", focusD).putBoolean(k + "wb", wbDay).putBoolean(k + "boost", limiter.boostOn).putBoolean(k + "adapt", limiter.adaptive).putFloat(k + "fuerza", limiter.fuerza.toFloat()).putBoolean(k + "prec", limiter.precise)
+            .putFloat(k + "speed", limiter.speed.toFloat()).putFloat(k + "focus", focusD).putBoolean(k + "wb", wbDay).putBoolean(k + "boost", limiter.boostOn).putBoolean(k + "adapt", limiter.adaptive).putFloat(k + "fuerza", limiter.fuerza.toFloat()).putBoolean(k + "prec", limiter.precise).putBoolean(k + "turbo", limiter.turbo)
             .apply()
     }
 
@@ -494,6 +498,9 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         }
         toggle("Corrección precisa (baja solo lo necesario, sin pasarse)", limiter.precise) {
             limiter.precise = it; savePrefs()
+        }
+        if (manual) toggle("Turbo preciso (usa la exposición real de cada cuadro)", limiter.turbo) {
+            limiter.turbo = it; savePrefs()
         }
         toggle("Adaptativo: lento si es estable, brusco ante cambios bruscos", limiter.adaptive) {
             limiter.adaptive = it; savePrefs()
@@ -704,6 +711,12 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, res: TotalCaptureResult) {
             res.get(CaptureResult.SENSOR_SENSITIVITY)?.let { realIso = it }
             res.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { realExp = it }
+            val ts = res.get(CaptureResult.SENSOR_TIMESTAMP)
+            val iso = res.get(CaptureResult.SENSOR_SENSITIVITY)
+            val e = res.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+            if (ts != null && iso != null && e != null && iso > 0 && e > 0) {
+                tsBuf[tsIdx] = ts; evBuf[tsIdx] = log2(iso.toDouble() * e); tsIdx = (tsIdx + 1) % 32
+            }
         }
     }
 
@@ -735,11 +748,18 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
                 (log2(isoMax.toDouble() * expMax / (baseIso.toDouble() * baseExp)) - userEv).coerceIn(0.0, 10.0)
             } else (compMax * compStep - userEv).toDouble().coerceIn(0.0, 10.0)
             limiter.detect(-limiter.applied, dt)
-            limiter.step(dt)
+            var frameRel = Double.NaN
+            if (limiter.turbo && manual) {
+                val ts = tv.surfaceTexture?.timestamp ?: 0L
+                var best = -1; var bd = Long.MAX_VALUE
+                for (i in 0 until 32) { val d = abs(tsBuf[i] - ts); if (tsBuf[i] != 0L && d < bd) { bd = d; best = i } }
+                if (best >= 0 && bd < 3_000_000L) frameRel = evBuf[best] - log2(baseIso.toDouble() * baseExp)
+            }
+            limiter.step(dt, frameRel, userEv.toDouble())
             val tau = if (!limiter.adaptive) perfiles[modo].tau
                 else if (limiter.brusco) min(perfiles[modo].tau, 0.06) else max(perfiles[modo].tau, 0.8)
             val net = limiter.reduction - limiter.boost
-            limiter.applied = if (tau <= 0.0) net
+            limiter.applied = if (tau <= 0.0 || (limiter.turbo && !frameRel.isNaN() && net > limiter.applied)) net
                 else limiter.applied + (net - limiter.applied) * (1 - exp(-dt / tau))
         } else limiter.applied = 0.0
         applyExposure()
@@ -763,6 +783,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         sb.append(if (!limiterOn) "  FIJO" else if (limiter.applied < -0.05) "  OSC +%.1f".format(-limiter.applied) else "  LIM -%.1f".format(max(0.0, limiter.applied)))
         sb.append("  luz ").append(limiter.h * 100 / 255).append('%')
         if (limiterOn && limiter.adaptive && limiter.brusco) sb.append("  ⚡")
+        if (limiterOn && limiter.turbo) sb.append("  T")
         if (limiter.clip > HighlightLimiter.CLIP_LIMIT) sb.append("  ⚠")
         hud.text = sb.toString()
     }
