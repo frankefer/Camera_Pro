@@ -278,7 +278,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         showHist = prefs.getBoolean("hist", false)
         logOn = prefs.getBoolean("log", true)
         orient = prefs.getInt("orient", 0)
-        modo = prefs.getInt("modo", 0).coerceIn(0, perfiles.size - 1)
+        modo = prefs.getInt("modo", 3).coerceIn(0, perfiles.size - 1)
         loadModo(modo)
     }
 
@@ -296,6 +296,8 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
         limiter.boostOn = prefs.getBoolean(k + "boost", false)
         limiter.adaptive = prefs.getBoolean(k + "adapt", true)
         limiter.fuerza = prefs.getFloat(k + "fuerza", 1f).toDouble()
+        limiter.precise = prefs.getBoolean(k + "prec", true)
+        limiter.precHold = if (perfiles[m].every == 1) 4 else 2
         val p = perfiles[m]
         limiter.attackMult = p.attack; limiter.releaseMult = p.release
         limiter.holdTicks = p.hold; limiter.maxLead = p.lead
@@ -308,7 +310,7 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             .putInt("orient", orient).putInt("modo", modo)
             .putInt(k + "iso", baseIso).putLong(k + "exp", baseExp).putFloat(k + "ev", userEv)
             .putBoolean(k + "lim", limiterOn).putInt(k + "ceil", limiter.ceiling)
-            .putFloat(k + "speed", limiter.speed.toFloat()).putFloat(k + "focus", focusD).putBoolean(k + "wb", wbDay).putBoolean(k + "boost", limiter.boostOn).putBoolean(k + "adapt", limiter.adaptive).putFloat(k + "fuerza", limiter.fuerza.toFloat())
+            .putFloat(k + "speed", limiter.speed.toFloat()).putFloat(k + "focus", focusD).putBoolean(k + "wb", wbDay).putBoolean(k + "boost", limiter.boostOn).putBoolean(k + "adapt", limiter.adaptive).putFloat(k + "fuerza", limiter.fuerza.toFloat()).putBoolean(k + "prec", limiter.precise)
             .apply()
     }
 
@@ -489,6 +491,9 @@ class MainActivity : Activity(), TextureView.SurfaceTextureListener {
             }) { focusD = it / 1000f * minFocus; refreshStatic() }
         } else {
             devList.addView(label("Enfoque manual no disponible: autoenfoque.", 12f, Color.LTGRAY))
+        }
+        toggle("Corrección precisa (baja solo lo necesario, sin pasarse)", limiter.precise) {
+            limiter.precise = it; savePrefs()
         }
         toggle("Adaptativo: lento si es estable, brusco ante cambios bruscos", limiter.adaptive) {
             limiter.adaptive = it; savePrefs()
